@@ -11,7 +11,7 @@ go get github.com/mundo-wang/wtool
 首先在需要的模块中导入`wlog`包，代码中通过链式调用来实现日志记录。代码示例如下：
 
 ```go
-wlog.Warnf("Hello: %s", "gopher").Field("name", "zhangsan").Field("age", 30).Log()
+wlog.Msgf("Hello: %s", "gopher").Field("name", "zhangsan").Field("age", 30).LevelWarn()
 ```
 
 打印在控制台的结果如下所示：
@@ -28,14 +28,14 @@ wlog.Warnf("Hello: %s", "gopher").Field("name", "zhangsan").Field("age", 30).Log
 {"level":"WARN","time":"2024-04-22 15:46:22","line":"prac/main.go:17","message":"Hello: gopher","name":"zhangsan","age":30,"caller":"common.Hello"}
 ```
 
-在这里，我们通过`os.Getenv("env")`来判断当前环境是否为生产环境。若使用`Docker`启动容器，只需添加`-e env=production`参数即可使日志进入生产环境模式。若通过执行可执行文件运行项目，在执行命令前运行`export env=production`即可启用生产环境模式。
+在这里，我们通过`os.Getenv("ENV")`来判断当前环境是否为生产环境。若使用`Docker`启动容器，只需添加`-e ENV=production`参数即可使日志进入生产环境模式。若通过执行可执行文件运行项目，在执行命令前运行`export ENV=production`即可启用生产环境模式。
 
 
 如果需要在日志中打印`error`，代码示例如下：
 
 ```go
 err := errors.New("some errors")
-wlog.Error("call xxx failed").Err(err).Field("name", "lisi").Log()
+wlog.Msg("call xxx failed").Err(err).Field("name", "lisi").LevelError()
 ```
 
 打印出的生产环境`JSON`格式日志如下所示：
@@ -47,7 +47,7 @@ wlog.Error("call xxx failed").Err(err).Field("name", "lisi").Log()
 2026-01-20更新，在之前的日志工具中，我们会发现一个问题，那就是它的调用流程是如下所示的：
 
 ```go
-wlog.Error("call xxx failed").Err(err).Field("xxx", "xxx").Log()
+wlog.Msg("call xxx failed").Err(err).Field("xxx", "xxx").Log()
 ```
 
 该日志调用最终必须以一个`Log()`方法作为收尾。如果未调用该方法，既不会产生任何编译错误，也不会在运行期报错，但日志将不会被打印。而这个`Log()`方法本身又极易被开发人员忽略，一旦遗漏，就会导致日志缺失，在后续排查问题时会引发困惑。
@@ -55,7 +55,7 @@ wlog.Error("call xxx failed").Err(err).Field("xxx", "xxx").Log()
 所以我们设计更改了日志调用链的结构，如下所示：
 
 ```go
-wlog.Msg("call xxx failed").Err(err).Field("xxx", "xxx").Error()
+wlog.Msg("call xxx failed").Err(err).Field("xxx", "xxx").LevelError()
 ```
 
 在这里，我们将日志级别方法放在调用链的最后，用以替代原本的`Log()`方法。这样在视觉和使用习惯上可以更直观地引导开发人员完整编写调用链，从而降低被忽略的风险，避免因遗漏而导致日志未打印的问题。
@@ -79,18 +79,18 @@ wlog.Msg("call xxx failed").Err(err).Field("xxx", "xxx").Error()
 ```go
 func TraceMiddleware(c *gin.Context) {
 	ctx := c.Request.Context()
-    node, _ := snowflake.NewNode(1)
+	node, _ := snowflake.NewNode(1)
 	traceId := node.Generate() // 生成雪花算法ID
 	ctx = wlog.WithTraceId(ctx, traceId)
 	c.Request = c.Request.WithContext(ctx) // 把写入了traceId的新ctx写回c.Request中
-    c.Next()
+	c.Next()
 }
 ```
 
 加入`ctx`对象后，日志的调用链就变成下面这样：
 
 ```go
-wlog.Msg("call xxx failed").Ctx(ctx).Err(err).Field("xxx", "xxx").Error()
+wlog.Msg("call xxx failed").Ctx(ctx).Err(err).Field("xxx", "xxx").LevelError()
 ```
 
 这样，打印的结构化日志内容如下所示：
@@ -114,7 +114,7 @@ wlog.Msg("call xxx failed").Ctx(ctx).Err(err).Field("xxx", "xxx").Error()
 
 这个过程步骤非常繁琐，需要记住整个步骤，还需要编写大量代码。`HTTP`工具采用链式调用，把这个过程串联起来。
 
-下面以一个`GET`请求和一个`POST`请求为例，讲一下上面日志工具的用法：
+下面以一个`GET`请求和一个`POST`请求为例，讲一下`HTTP`工具的用法：
 
 - 服务器`IP:Port`：`10.40.18.34:8280`
 - 请求`URL`：`/user/create`
@@ -199,7 +199,7 @@ respWrapper, _ := whttp.NewGet[GetUserInfoResp]().WithTimeout(30*time.Second).Wi
 		WithQueryParamByStruct(reqParams).WithQueryParam("address", "Caixucun").Send()
 ```
 
-除了直接获取响应对象，还可以获取响应的字节数组，以及请求头信息：
+除了直接获取响应对象，还可以获取响应的字节数组，以及响应头信息：
 
 ```go
 respBytes := respWrapper.GetRespBytes()
@@ -216,11 +216,11 @@ names := respWrapper.GetRespHeaderMulti("Name")
 
 ```go
 var (
-    InvalidInput = wresp.NewErrorCode(10003, "提交的数据格式无效，请检查输入的内容")
-    Unauthorized = wresp.NewErrorCode(10004, "未登录或权限不足，无法访问此资源")
-    Forbidden    = wresp.NewErrorCode(10005, "访问被拒绝，您没有权限操作此资源，请联系管理员")
-    NotFound     = wresp.NewErrorCode(10006, "请求的资源未找到，请确认URL是否正确")
-    Timeout      = wresp.NewErrorCode(10007, "请求超时，请稍后重试")
+    InvalidInput = wresp.NewErrorCode(10001, "提交的数据格式无效，请检查输入的内容")
+    Unauthorized = wresp.NewErrorCode(10002, "未登录或权限不足，无法访问此资源")
+    Forbidden    = wresp.NewErrorCode(10003, "访问被拒绝，您没有权限操作此资源，请联系管理员")
+    NotFound     = wresp.NewErrorCode(10004, "请求的资源未找到，请确认URL是否正确")
+    Timeout      = wresp.NewErrorCode(10005, "请求超时，请稍后重试")
 )
 ```
 
@@ -231,8 +231,8 @@ var (
 我们先创建以下两个错误码：
 
 ```go
-UserNotFound     = wresp.NewErrorCode(10008, "未找到对应用户，请检查用户是否存在")
-CreateUserFailed = wresp.NewErrorCode(10009, "创建用户时出错，请检查创建参数")
+UserNotFound     = wresp.NewErrorCode(20001, "未找到对应用户，请检查用户是否存在")
+CreateUserFailed = wresp.NewErrorCode(20002, "创建用户时出错，请检查创建参数")
 ```
 
 在这里，错误码应该尽量细化，为每一种错误类型分配一个独立的错误码，同时编写清晰、易于理解的错误信息。
@@ -276,10 +276,11 @@ func GetUserApi() *UserApi {
 }
 
 func (api *UserApi) GetUserInfo(c *gin.Context) (interface{}, error) {
+	req := c.Query("id")
 	user, err := api.UserService.GetUserInfo(10)
 	if err != nil {
         if !wresp.IsErrorCode(err) {
-			wlog.Error("call api.UserService.GetUserInfo failed").Err(err).Field("req", req).Log()
+			wlog.Msg("call api.UserService.GetUserInfo failed").Err(err).Field("req", req).LevelError()
 		}
 		return nil, err
 	}
@@ -287,14 +288,14 @@ func (api *UserApi) GetUserInfo(c *gin.Context) (interface{}, error) {
 }
 
 func (api *UserApi) CreateUser(c *gin.Context) (interface{}, error) {
-	user := &service.User{
-		Id:   20,
-		Name: "lisi",
+	var req service.User
+	if err := c.ShouldBindJSON(&req); err != nil {
+		return nil, err
 	}
-	err := api.UserService.CreateUser(user)
+	err := api.UserService.CreateUser(&req)
 	if err != nil {
 		if !wresp.IsErrorCode(err) {
-			wlog.Error("call api.UserService.CreateUser failed").Err(err).Field("req", req).Log()
+			wlog.Msg("call api.UserService.CreateUser failed").Err(err).Field("req", req).LevelError()
 		}
 		return nil, err
 	}
@@ -309,54 +310,49 @@ func (api *UserApi) CreateUser(c *gin.Context) (interface{}, error) {
 对于`router`部分的代码逻辑，改动如下所示：
 
 ```go
-func SetRouter(s *wresp.Server) {
-    r := s.Router
+func SetRouter(r *gin.Engine) {
 	users := r.Group("/api/v1/users")
 	{
-		users.GET("/get", s.WrapHandler(api.GetUsersApi().GetUserInfo))
-		users.POST("/set", s.WrapHandler(api.GetUsersApi().CreateUser))
+		users.GET("/get", wresp.WrapHandler(api.GetUsersApi().GetUserInfo))
+		users.POST("/set", wresp.WrapHandler(api.GetUsersApi().CreateUser))
 	}
 }
 ```
 
-在每个`router`部分函数的开头，需要从`*wresp.Server`类型的对象`s`中获取`router`对象。完成路由注册后，再将`router`送回`s`。此外，应使用`s.WrapHandler`方法封装`controller`层的方法，以便其返回结果能够直接由工具处理。
+在路由注册时，直接使用`wresp.WrapHandler`封装`controller`层的方法，以便其返回结果能够直接由工具处理。
 
-接下来是主函数部分的修改，我们把`router`对象的创建逻辑从`router`目录移交到了主函数文件的`NewServer`函数中：
+接下来是主函数部分的修改，我们把`router`对象的创建逻辑从`router`目录移交到了主函数文件的`NewRouter`函数中：
 
 ```go
 func main() {
-	s := NewServer()
-	err := s.Router.Run(":8081")
+	r := NewRouter()
+	err := r.Run(":8081")
 	if err != nil {
-		wlog.Error("call r.Run failed").Err(err).Field("port", 8081).Log()
+		wlog.Msg("call r.Run failed").Err(err).Field("port", 8081).LevelError()
 		return
 	}
 }
 
-func NewServer() *wresp.Server {
-	s := &wresp.Server{
-		Router: gin.Default(),
-	}
-	router.SetRouter(s)
-	return s
+func NewRouter() *gin.Engine {
+	r := gin.Default()
+	router.SetRouter(r)
+	return r
 }
 ```
 
-如果存在多个路由注册函数，可以在`NewServer`函数中统一调用它们进行注册：
+如果存在多个路由注册函数，可以在`NewRouter`函数中统一调用它们进行注册：
 
 ```go
-func NewServer() *wresp.Server {
-	s := &wresp.Server{
-		Router: gin.Default(),
-	}
-	router.SetRouter1(s)
-	router.SetRouter2(s)
-	router.SetRouter3(s)
-	return s
+func NewRouter() *gin.Engine {
+	r := gin.Default()
+	router.SetRouter1(r)
+	router.SetRouter2(r)
+	router.SetRouter3(r)
+	return r
 }
 ```
 
-对于中间件的编写，我们使用到了`wresp.MiddlewareWrapper`这个函数类型，具体代码如下：
+对于中间件的编写，中间件函数签名需满足`func(*gin.Context) error`，具体代码如下：
 
 ```go
 func MiddlewareA(c *gin.Context) error {
@@ -382,8 +378,8 @@ func MiddlewareB(c *gin.Context) error {
 注册中间件时，使用到了`WrapMiddleware`方法，代码如下：
 
 ```go
-r.Use(s.WrapMiddleware(MiddlewareA))
-r.Use(s.WrapMiddleware(MiddlewareB))
+r.Use(wresp.WrapMiddleware(MiddlewareA))
+r.Use(wresp.WrapMiddleware(MiddlewareB))
 ```
 
 这样改造后，中间件代码也能返回错误码格式的`error`了。

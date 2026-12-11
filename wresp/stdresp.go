@@ -1,10 +1,12 @@
 package wresp
 
 import (
+	"errors"
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"path/filepath"
+
+	"github.com/gin-gonic/gin"
 )
 
 type handlerWrapper[T any] func(c *gin.Context) (T, error)
@@ -16,12 +18,13 @@ type fileDownloadWrapper func(c *gin.Context) (string, error)
 type streamHandlerWrapper func(c *gin.Context) error
 
 type response struct {
-	Code    int    `json:"code"`
+	Code    int    `json:"code"`    // 0或者错误码code
 	Message string `json:"message"` // 如果code值不为0，前端展示message内容给用户
 	Data    any    `json:"data"`    // 接口调用成功时返回的数据
 }
 
 type errorCode struct {
+	// 如果错误码code需要支持字母，这里的类型改为string
 	code       int
 	message    string
 	httpStatus int
@@ -44,21 +47,26 @@ func NewErrorCodeWithStatus(code int, message string, httpStatus int) error {
 }
 
 func IsErrorCode(target error) bool {
-	_, ok := target.(*errorCode)
-	return ok
+	var e *errorCode
+	return errors.As(target, &e)
 }
+
+var InternalError = NewErrorCode(10000, "内部错误，请联系平台工作人员")
 
 // 接口返回错误时，data字段始终返回nil，避免语义不清
 func handleErrorResponse(c *gin.Context, err error, abort bool) {
 	resp := &response{}
 	httpStatus := http.StatusInternalServerError
-	if e, ok := err.(*errorCode); ok {
+	var e *errorCode
+	if errors.As(err, &e) {
 		resp.Code = e.code
-		resp.Message = e.Error() // 将Error()方法返回的格式字符串写入到message
+		resp.Message = e.message // 直接取面向用户的友好提示，不拼接错误码
 		httpStatus = e.httpStatus
 	} else {
-		resp.Code = -1
-		resp.Message = "内部错误，请联系平台工作人员"
+		e := InternalError.(*errorCode)
+		resp.Code = e.code
+		resp.Message = e.message
+		httpStatus = e.httpStatus
 	}
 	if abort {
 		c.AbortWithStatusJSON(httpStatus, resp)
@@ -73,12 +81,15 @@ func writeStreamError(c *gin.Context, err error) {
 		return
 	}
 	resp := &response{}
-	if e, ok := err.(*errorCode); ok {
+	var e *errorCode
+	if errors.As(err, &e) {
 		resp.Code = e.code
-		resp.Message = e.Error()
+		resp.Message = e.message
 	} else {
-		resp.Code = -1
-		resp.Message = "内部错误，请联系平台工作人员"
+		// 表示内部错误的状态码
+		e := InternalError.(*errorCode)
+		resp.Code = e.code
+		resp.Message = e.message
 	}
 	c.SSEvent("error", resp)
 	c.Writer.Flush()
